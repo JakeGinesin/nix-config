@@ -86,6 +86,51 @@
     ["open-webui.service" "searx-init.service" "searx.service"]
     ++ lib.optionals cfg.sandbox.enable ["docker-open-terminal.service" "docker-jupyter.service"];
 
+  # GGUFs that `ollama pull` can't fetch (hugging face refuses split quants): downloaded into
+  # importDir/<name>, imported with `ollama create`, then the download is deleted again
+  importDir = "${modelsDir}/ollama-import";
+  imports = cfg.ollama.imports;
+  importDirOf = name: "${importDir}/${lib.replaceStrings [":" "/"] ["_" "_"] name}";
+  paramValue = v:
+    if builtins.isBool v
+    then lib.boolToString v
+    else toString v;
+  importModelfile = name: m:
+    pkgs.writeText "Modelfile-${lib.replaceStrings [":" "/"] ["-" "-"] name}" (lib.concatStringsSep "\n" (
+      ["FROM ${importDirOf name}/*.gguf"]
+      ++ lib.optional (m.renderer != null) "RENDERER ${m.renderer}"
+      ++ lib.optional (m.parser != null) "PARSER ${m.parser}"
+      ++ lib.mapAttrsToList (k: v: "PARAMETER ${k} ${paramValue v}") m.parameters
+      ++ [""]
+    ));
+
+  importModule = types.submodule {
+    options = {
+      files = mkOption {
+        type = types.listOf types.str;
+        description = "download URLs of the model's GGUF file(s): every shard of a split quant";
+      };
+      renderer = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = ''
+          ollama prompt renderer. copy it from the official library build of the same model
+          (the `renderer` field of its config blob), or tool calls and thinking may not parse
+        '';
+      };
+      parser = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "ollama output parser (the `parser` field of the official build's config blob)";
+      };
+      parameters = mkOption {
+        type = types.attrsOf (types.oneOf [types.str types.int types.float types.bool]);
+        default = {};
+        description = "default request options baked into the model (Modelfile PARAMETERs)";
+      };
+    };
+  };
+
   imageModule = types.submodule ({name, ...}: {
     options = {
       name = mkOption {
@@ -140,6 +185,18 @@ in {
         description = ''
           models to always have pulled. optional: normally you pull and delete models from
           open webui's admin panel, and those are kept (nothing here removes them).
+        '';
+      };
+      imports = mkOption {
+        type = types.attrsOf importModule;
+        default = {};
+        description = ''
+          models ollama can't pull itself, keyed by the name to give them (e.g. hugging face
+          quants split into several files, which `hf.co/...` pulls refuse). each one downloads in
+          the background after a switch, is imported with `ollama create`, and its download is
+          deleted; it then shows up in open webui like any other model. importing needs about
+          twice the model's size free on /var/lib for a moment. deleting it in open webui only
+          lasts until the next boot or switch, so remove it here too.
         '';
       };
       contextLength = mkOption {
@@ -197,7 +254,7 @@ in {
       model = mkOption {
         type = types.str;
         default = "qwen3-coder-next";
-        description = "ollama model the agents default to (pulled automatically)";
+        description = "ollama model the agents default to (pulled automatically, unless it's one of ai.ollama.imports)";
       };
       sshPort = mkOption {
         type = types.port;
@@ -244,7 +301,8 @@ in {
       package = pkgs.ollama-vulkan;
       host = "0.0.0.0"; # firewall only admits the tailnet
       port = ports.ollama;
-      loadModels = lib.unique ([cfg.embeddingModel] ++ cfg.ollama.models ++ lib.optional cfg.coding.enable cfg.coding.model);
+      # imported models aren't in any registry, so they must not be pulled
+      loadModels = lib.unique ([cfg.embeddingModel] ++ cfg.ollama.models ++ lib.optional (cfg.coding.enable && !(imports ? ${cfg.coding.model})) cfg.coding.model);
       environmentVariables = {
         OLLAMA_VULKAN = "1";
         # ollama discards integrated GPUs on vulkan unless told otherwise (only CUDA iGPUs and ROCm
@@ -258,6 +316,63 @@ in {
         OLLAMA_MAX_LOADED_MODELS = "3";
         OLLAMA_NUM_PARALLEL = "1"; # every parallel slot costs another full context of memory
       };
+    };
+
+    # ai.ollama.imports: download, `ollama create`, delete the download. already-imported models
+    # are skipped (`ollama show`), so this is a no-op after the first successful run
+    systemd.services.ai-ollama-import = mkIf (imports != {}) {
+      description = "Download GGUF models and import them into ollama";
+      wantedBy = ["multi-user.target"];
+      wants = ["network-online.target" "ollama.service"];
+      after = ["network-online.target" "ollama.service"];
+      path = [pkgs.curl pkgs.coreutils config.services.ollama.package];
+      environment.OLLAMA_HOST = ollamaUrl; # the CLI hands the files to the server over http
+      serviceConfig = {
+        Type = "simple";
+        Restart = "on-failure";
+        RestartSec = "5min";
+        EnvironmentFile = lib.mkIf (cfg.huggingfaceTokenFile != null) cfg.huggingfaceTokenFile;
+      };
+      script = ''
+        failed=0
+        auth=()
+        if [ -n "''${HF_TOKEN:-}" ]; then auth=(-H "Authorization: Bearer $HF_TOKEN"); fi
+        for _ in $(seq 90); do
+          ollama list >/dev/null 2>&1 && break
+          sleep 2
+        done
+        import_model() {
+          name="$1" dir="$2" modelfile="$3"
+          shift 3
+          if ollama show "$name" >/dev/null 2>&1; then
+            rm -rf "$dir"
+            return 0
+          fi
+          mkdir -p "$dir"
+          for url in "$@"; do
+            dest="$dir/$(basename "$url")"
+            [ -s "$dest" ] && continue
+            echo "$name: fetching $url"
+            if ! curl -fL --retry 5 --retry-delay 10 "''${auth[@]}" -C - -o "$dest.part" "$url"; then
+              failed=1
+              return 0
+            fi
+            mv "$dest.part" "$dest"
+          done
+          chmod -R a+rX "$dir"
+          echo "$name: importing into ollama"
+          if ollama create "$name" -f "$modelfile"; then
+            rm -rf "$dir"
+          else
+            failed=1
+          fi
+        }
+        ${lib.concatStrings (lib.mapAttrsToList (name: m: ''
+            import_model ${lib.escapeShellArgs ([name (importDirOf name) "${importModelfile name m}"] ++ m.files)}
+          '')
+          imports)}
+        exit $failed
+      '';
     };
 
     ##

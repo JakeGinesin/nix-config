@@ -48,6 +48,9 @@
       "ttm.pages_limit=31457280"
       # ~5-15% faster prompt processing / memory bandwidth on strix halo; costs DMA isolation and the NPU
       "amd_iommu=off"
+      # amdgpu kills any GPU job running longer than 2s by default, which long-context vulkan
+      # prefill can hit ("device lost", ggml-org/llama.cpp#21724). costs slower recovery from real hangs
+      "amdgpu.lockup_timeout=10000"
     ];
 
     assertions = [
@@ -65,8 +68,39 @@
       #   admin panel -> settings -> models -> "pull a model": an ollama.com name
       #   (gpt-oss:120b, gpt-oss:20b, qwen3-coder-next, ...) or any GGUF on hugging face as
       #   hf.co/<user>/<repo>:<quant>. progress shows there; delete from the same page.
-      # ollama loads models on demand and unloads idle ones. the RAG embedding model and the
-      # coding model below are pulled automatically.
+      # ollama loads models on demand and unloads idle ones. the RAG embedding model is pulled
+      # automatically.
+
+      # models `ollama pull` can't fetch (hugging face refuses split GGUFs) are imported here:
+      # downloaded in the background after a switch, `ollama create`d, download deleted.
+      # progress: `journalctl -fu ai-ollama-import`. importing needs ~190GB free for a moment.
+      #
+      # qwen3.8-flash-next: 125B MoE, 6B active per token (+51B n-gram embeddings), the strongest
+      # model that fits here; unsloth's UD-IQ4_XS is 94GB in four shards. ollama's own library
+      # build is a 120GB q4_K_M that doesn't fit. no MTP drafting for it in ollama yet (mainline
+      # llama.cpp lacks the qwen4exp MTP graph: ggml-org/llama.cpp#27836).
+      ollama.imports."qwen3.8-flash-next:ud-iq4_xs" = {
+        files = [
+          "https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/resolve/main/UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004.gguf"
+          "https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/resolve/main/UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00002-of-00004.gguf"
+          "https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/resolve/main/UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00003-of-00004.gguf"
+          "https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/resolve/main/UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00004-of-00004.gguf"
+        ];
+        # renderer/parser/sampling copied from ollama's official qwen3.8-flash-next config + params
+        renderer = "qwen3.8";
+        parser = "qwen3.5";
+        parameters = {
+          temperature = 1;
+          top_p = 0.95;
+          top_k = 20;
+          min_p = 0;
+          presence_penalty = 0;
+          repeat_penalty = 1;
+          # bigger prompt-processing batches (ollama's default is 512): ~20-40% faster prefill on
+          # MoE models in strix halo / RDNA tests, where 1024 beat 2048 for an A3B model
+          num_batch = 1024;
+        };
+      };
 
       # stable-diffusion.cpp behind llama-swap, wired into open webui's image button
       images.default = "z-image-turbo";
@@ -89,7 +123,7 @@
       # no sudo inside; `nix shell nixpkgs#foo` for tools.
       coding = {
         enable = true;
-        model = "qwen3-coder-next"; # ollama.com/library/qwen3-coder-next: 80B MoE, 3B active, 52GB
+        model = "qwen3.8-flash-next:ud-iq4_xs"; # imported above
       };
 
       # node-based image/video workflows (kyuz0's ROCm container, ~20GB image). put weights in
