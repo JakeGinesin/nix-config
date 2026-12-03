@@ -137,6 +137,7 @@ in {
       # texlive.combined.scheme-full
       nvd
       openssl
+      sqlite
 
       # security
       aflplusplus
