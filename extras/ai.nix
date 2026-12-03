@@ -326,7 +326,10 @@ in {
       wants = ["network-online.target" "ollama.service"];
       after = ["network-online.target" "ollama.service"];
       path = [pkgs.curl pkgs.coreutils config.services.ollama.package];
-      environment.OLLAMA_HOST = ollamaUrl; # the CLI hands the files to the server over http
+      environment = {
+        OLLAMA_HOST = ollamaUrl; # the CLI hands the files to the server over http
+        HOME = "/root"; # the ollama CLI panics without $HOME, which system services don't get
+      };
       serviceConfig = {
         Type = "simple";
         Restart = "on-failure";
