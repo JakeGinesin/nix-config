@@ -677,6 +677,15 @@ in {
             # ollama's window is OLLAMA_CONTEXT_LENGTH; compact before it silently truncates
             export CLAUDE_CODE_MAX_CONTEXT_TOKENS=${ctx} CLAUDE_CODE_AUTO_COMPACT_WINDOW=${ctx}
             export CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1 # third-party backends reject beta fields
+            # keep the prompt prefix stable between requests so llama.cpp can reuse its cache. hybrid
+            # models (qwen3.5+/qwen3.8) can't roll back to an arbitrary token, so any change early in
+            # the prompt means re-reading all of it (minutes at 70K tokens):
+            #  - the attribution block at the top of the system prompt
+            #  - the `<total_tokens>N tokens left</total_tokens>` counter claude code sends after every
+            #    tool result, which qwen templates merge into an earlier message (undocumented
+            #    switch, see jundot/omlx#4578)
+            export CLAUDE_CODE_ATTRIBUTION_HEADER=0
+            export CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off
             export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
             export API_TIMEOUT_MS=3600000 # loading a big model can take a while
             # the container is the sandbox, so no permission prompts

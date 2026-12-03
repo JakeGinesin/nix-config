@@ -71,6 +71,12 @@
       # ollama loads models on demand and unloads idle ones. the RAG embedding model is pulled
       # automatically.
 
+      # default context for every model (each is capped at its own maximum). 262K is native for
+      # qwen3.8 (flash-next and 27B) and what qwen ran its claude code benchmarks at; claude-local
+      # then compacts around 229K instead of ~98K. memory is cheap on these hybrid models (~9GB of
+      # context cache for the 27B at 262K); the cost is that resuming a session re-reads it all
+      ollama.contextLength = 262144;
+
       # models `ollama pull` can't fetch (hugging face refuses split GGUFs) are imported here:
       # downloaded in the background after a switch, `ollama create`d, download deleted.
       # progress: `journalctl -fu ai-ollama-import`. importing needs ~190GB free for a moment.
