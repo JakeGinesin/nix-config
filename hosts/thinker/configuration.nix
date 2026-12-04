@@ -108,6 +108,19 @@
         };
       };
 
+      llms."qwen3.8-flash-next" = {
+        files = [
+          "https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/resolve/main/UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf"
+          "https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/resolve/main/UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00002-of-00004.gguf"
+          "https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/resolve/main/UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00003-of-00004.gguf"
+          "https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/resolve/main/UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00004-of-00004.gguf"
+          "https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/resolve/main/MTP/mtp-Qwen3.8-Flash-Next-Q8_0.gguf"
+        ];
+        model = "Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf";
+        draft = "mtp-Qwen3.8-Flash-Next-Q8_0.gguf";
+        args = ["-c" "262144" "-np" "1" "-ngl" "999" "-fa" "on" "-ctk" "q8_0" "-ctv" "q8_0" "-b" "2048" "-ub" "1024" "--jinja" "--no-webui" "--spec-type" "draft-mtp" "--spec-draft-n-max" "3" "--spec-draft-p-min" "0.75" "--temp" "1.0" "--top-p" "0.95" "--top-k" "20" "--min-p" "0"];
+      };
+
       # stable-diffusion.cpp behind llama-swap, wired into open webui's image button
       images.default = "z-image-turbo";
       images.models."z-image-turbo" = {

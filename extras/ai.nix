@@ -69,6 +69,72 @@
     m.files)
   cfg.images.models);
 
+  llamaCpp = pkgs.llama-cpp-vulkan.overrideAttrs (o: {
+    postPatch =
+      (o.postPatch or "")
+      + ''
+        substituteInPlace src/models/qwen4exp.cpp \
+          --replace-fail '    ggml_build_forward_expand(gf, inp->pool_cells);' $'    ggml_build_forward_expand(gf, inp->k_idxs);\n    ggml_build_forward_expand(gf, inp->pool_cells);' \
+          --replace-fail '    ggml_set_input(inp->new_pool_pos);' $'    ggml_set_input(inp->new_pool_pos);\n    ggml_build_forward_expand(gf, inp->new_pool_idxs);\n    ggml_build_forward_expand(gf, inp->new_pool_rep);\n    ggml_build_forward_expand(gf, inp->new_pool_pos);'
+      '';
+  });
+
+  llmCmd = id: m: let
+    dir = "${modelsDir}/${id}";
+  in "${pkgs.writeShellScript "llama-server-${id}" ''
+    for f in ${lib.escapeShellArgs (map baseNameOf m.files)}; do
+      [ -s ${dir}/"$f" ] || { echo "${id}: $f is still downloading (journalctl -u ai-model-fetch)" >&2; exit 1; }
+    done
+    ${pkgs.curl}/bin/curl -sf ${ollamaUrl}/api/ps | ${pkgs.jq}/bin/jq -c '.models[] | {model: .name, keep_alive: 0}' |
+      while read -r req; do ${pkgs.curl}/bin/curl -sf ${ollamaUrl}/api/generate -d "$req" >/dev/null; done
+    exec ${llamaCpp}/bin/llama-server --host 127.0.0.1 --port "$1" -m ${dir}/${m.model} ${lib.optionalString (m.draft != null) "-md ${dir}/${m.draft}"} ${lib.escapeShellArgs m.args}
+  ''} \${PORT}";
+
+  llmModels =
+    lib.mapAttrs (id: m: {
+      inherit (m) name ttl;
+      cmd = llmCmd id m;
+      checkEndpoint = "/health";
+    })
+    cfg.llms;
+
+  llmFiles = lib.concatLists (lib.mapAttrsToList (id: m:
+    map (url: {
+      dir = "${modelsDir}/${id}";
+      inherit url;
+    })
+    m.files)
+  cfg.llms);
+
+  swapOn = imagesOn || llmModels != {};
+
+  llmModule = types.submodule ({name, ...}: {
+    options = {
+      name = mkOption {
+        type = types.str;
+        default = name;
+      };
+      files = mkOption {
+        type = types.listOf types.str;
+      };
+      model = mkOption {
+        type = types.str;
+      };
+      draft = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+      };
+      args = mkOption {
+        type = types.listOf types.str;
+        default = [];
+      };
+      ttl = mkOption {
+        type = types.int;
+        default = 1800;
+      };
+    };
+  });
+
   # open webui's terminal integration; the key is spliced in at runtime by ai-secrets
   terminalConnections = builtins.toJSON [
     {
@@ -240,6 +306,11 @@ in {
       };
     };
 
+    llms = mkOption {
+      type = types.attrsOf llmModule;
+      default = {};
+    };
+
     sandbox.enable = mkOption {
       type = types.bool;
       default = true;
@@ -302,7 +373,7 @@ in {
       host = "0.0.0.0"; # firewall only admits the tailnet
       port = ports.ollama;
       # imported models aren't in any registry, so they must not be pulled
-      loadModels = lib.unique ([cfg.embeddingModel] ++ cfg.ollama.models ++ lib.optional (cfg.coding.enable && !(imports ? ${cfg.coding.model})) cfg.coding.model);
+      loadModels = lib.unique ([cfg.embeddingModel] ++ cfg.ollama.models ++ lib.optional (cfg.coding.enable && !(imports ? ${cfg.coding.model} || cfg.llms ? ${cfg.coding.model})) cfg.coding.model);
       environmentVariables = {
         OLLAMA_VULKAN = "1";
         # ollama discards integrated GPUs on vulkan unless told otherwise (only CUDA iGPUs and ROCm
@@ -383,7 +454,7 @@ in {
     ## background after a switch; neither boot nor switch waits on it.
     ##
 
-    services.llama-swap = mkIf imagesOn {
+    services.llama-swap = mkIf swapOn {
       enable = true;
       listenAddress = "0.0.0.0"; # firewall only admits the tailnet
       port = ports.llamaSwap;
@@ -391,16 +462,16 @@ in {
         healthCheckTimeout = 600;
         startPort = 10001;
         logLevel = "info";
-        models = imageModels;
+        models = imageModels // llmModels;
       };
     };
 
-    systemd.services.llama-swap = mkIf imagesOn {
+    systemd.services.llama-swap = mkIf swapOn {
       environment.MESA_SHADER_CACHE_DIR = "/var/cache/llama-swap/mesa";
       serviceConfig.SupplementaryGroups = ["render" "video"];
     };
 
-    systemd.services.ai-model-fetch = mkIf (imagesOn && imageFiles != []) {
+    systemd.services.ai-model-fetch = mkIf (swapOn && imageFiles ++ llmFiles != []) {
       description = "Download image-generation model weights";
       wantedBy = ["multi-user.target"];
       wants = ["network-online.target"];
@@ -430,7 +501,7 @@ in {
         ${lib.concatMapStrings (f: ''
             fetch ${lib.escapeShellArg f.dir} ${lib.escapeShellArg f.url}
           '')
-          imageFiles}
+          (imageFiles ++ llmFiles)}
         chmod -R a+rX ${modelsDir}
         exit $failed
       '';
@@ -669,7 +740,9 @@ in {
           claudeLocal = pkgs.writeShellScriptBin "claude-local" ''
             m="''${CLAUDE_LOCAL_MODEL:-${model}}"
             unset ANTHROPIC_API_KEY
-            export ANTHROPIC_BASE_URL=${ollamaUrl}
+            base=${ollamaUrl}
+            ${lib.optionalString (cfg.llms != {}) ''case "$m" in ${lib.concatStringsSep "|" (lib.attrNames cfg.llms)}) base=http://127.0.0.1:${toString ports.llamaSwap} ;; esac''}
+            export ANTHROPIC_BASE_URL=$base
             export ANTHROPIC_AUTH_TOKEN=ollama
             export ANTHROPIC_MODEL="$m" ANTHROPIC_DEFAULT_OPUS_MODEL="$m" \
               ANTHROPIC_DEFAULT_SONNET_MODEL="$m" ANTHROPIC_DEFAULT_HAIKU_MODEL="$m" \
@@ -689,8 +762,10 @@ in {
             export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
             export API_TIMEOUT_MS=3600000 # loading a big model can take a while
             export API_FORCE_IDLE_TIMEOUT=0 CLAUDE_ENABLE_STREAM_WATCHDOG=0 CLAUDE_ENABLE_BYTE_WATCHDOG=0
+            export CLAUDE_CODE_DISABLE_THINKING=1 CLAUDE_CODE_ALWAYS_ENABLE_EFFORT=1
+            export CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1 CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_ENABLE_AWAY_SUMMARY=0
             # the container is the sandbox, so no permission prompts
-            exec ${pkgs.claude-code}/bin/claude --dangerously-skip-permissions "$@"
+            exec ${pkgs.claude-code}/bin/claude --dangerously-skip-permissions --effort medium "$@"
           '';
 
           # opencode with every model ollama currently has, so whatever you pull in open webui
@@ -891,7 +966,7 @@ in {
 
     networking.firewall.interfaces.${cfg.interface}.allowedTCPPorts =
       [80 ports.ollama ports.searx]
-      ++ lib.optional imagesOn ports.llamaSwap
+      ++ lib.optional swapOn ports.llamaSwap
       ++ lib.optional cfg.comfyui.enable ports.comfyui
       ++ lib.optional cfg.coding.enable cfg.coding.sshPort;
   };

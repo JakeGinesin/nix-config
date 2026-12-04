@@ -69,6 +69,7 @@
           zotero = nixpkgs-zotero.legacyPackages.${system}.zotero;
           flameshot = nixpkgs-flameshot.legacyPackages.${system}.flameshot;
           ollama-vulkan = nixpkgs-ollama.legacyPackages.${system}.ollama-vulkan;
+          llama-cpp-vulkan = nixpkgs-ollama.legacyPackages.${system}.llama-cpp-vulkan;
         })
       ];
       environment.systemPackages = [
