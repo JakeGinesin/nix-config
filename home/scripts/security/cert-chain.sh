@@ -1,4 +1,3 @@
-#!/bin/bash
 [ -z "$1" ] && { echo "Usage: $0 <domain>"; exit 1; }
 
 echo | openssl s_client -showcerts -servername "$1" -connect "$1:443" 2>/dev/null | \

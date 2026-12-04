@@ -688,6 +688,7 @@ in {
             export CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off
             export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
             export API_TIMEOUT_MS=3600000 # loading a big model can take a while
+            export API_FORCE_IDLE_TIMEOUT=0 CLAUDE_ENABLE_STREAM_WATCHDOG=0 CLAUDE_ENABLE_BYTE_WATCHDOG=0
             # the container is the sandbox, so no permission prompts
             exec ${pkgs.claude-code}/bin/claude --dangerously-skip-permissions "$@"
           '';
