@@ -856,6 +856,7 @@ in {
             ollama # `ollama list` etc. against the host's server
             gh
             nodejs
+            antigravity-cli
             python3
             uv
             gcc
