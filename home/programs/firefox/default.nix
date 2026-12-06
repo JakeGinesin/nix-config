@@ -312,6 +312,23 @@ in {
                 ];
               }
               {
+                name = "webring";
+                bookmarks = [
+                  {
+                    name = "fediring random";
+                    url = "https://fediring.net/random";
+                  }
+                  {
+                    name = "xxivv random";
+                    url = "https://fin600.neocities.org/";
+                  }
+                  {
+                    name = "neocreatives random";
+                    url = "javascript:(()=>{var s=document.createElement('script');s.src='https://neocreatives.neocities.org/onionring-variables.js';s.onload=()=>{location=sites[Math.floor(Math.random()*sites.length)]};document.head.appendChild(s)})()";
+                  }
+                ];
+              }
+              {
                 name = "cal";
                 url = "https://calendar.google.com/";
               }
