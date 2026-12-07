@@ -341,7 +341,7 @@ in {
         ];
       };
       settings = {
-        "browser.places.importBookmarksHTML" = false;
+        # "browser.places.importBookmarksHTML" = false;
 
         ### This is all aesthetic stuff
         # for tiling window managers expands to the size of the window
