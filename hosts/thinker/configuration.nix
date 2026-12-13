@@ -63,6 +63,7 @@
     ai = {
       enable = true;
       tailscaleAddress = "100.74.123.109";
+      ollama.models = ["hf.co/sergiogmn/Qwen4-35B-A3B-Cyber-GGUF:Q6_K"];
 
       # chat models live in ollama and are managed from open webui:
       #   admin panel -> settings -> models -> "pull a model": an ollama.com name
