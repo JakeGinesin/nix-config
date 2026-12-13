@@ -118,6 +118,7 @@
   }:
     pkgs.writeShellScriptBin "claude-local" ''
       m="''${CLAUDE_LOCAL_MODEL:-${model}}"
+      case "$m" in *[Qq]wen4-*) effort=high ;; *) effort=medium ;; esac
       unset ANTHROPIC_API_KEY
       base=http://${host}:${toString ports.ollama}
       ${lib.optionalString (llms != []) ''case "$m" in ${lib.concatStringsSep "|" llms}) base=http://${host}:${toString ports.llamaSwap} ;; esac''}
@@ -143,7 +144,7 @@
       export API_FORCE_IDLE_TIMEOUT=0 CLAUDE_ENABLE_STREAM_WATCHDOG=0 CLAUDE_ENABLE_BYTE_WATCHDOG=0
       export CLAUDE_CODE_DISABLE_THINKING=1 CLAUDE_CODE_ALWAYS_ENABLE_EFFORT=1
       export CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1 CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_ENABLE_AWAY_SUMMARY=0
-      exec ${pkgs.claude-code}/bin/claude ${lib.optionalString skipPermissions "--dangerously-skip-permissions "}--effort medium "$@"
+      exec ${pkgs.claude-code}/bin/claude ${lib.optionalString skipPermissions "--dangerously-skip-permissions "}--effort "$effort" "$@"
     '';
 
   llmModule = types.submodule ({name, ...}: {
