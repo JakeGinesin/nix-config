@@ -26,10 +26,9 @@
     # nix flake metadata --json github:NixOS/nixpkgs/nixos-unstable | jq -r .locked.rev
     nixpkgs-signal.url = "github:NixOS/nixpkgs/04906337b6d53e8bb0eaf0470ae9f070a4d4eb55";
 
-    # ollama ahead of the main pin: 0.40.18 reads GGUF type Q2_0, which unsloth's dynamic
-    # quants (e.g. qwen3.8-flash-next on thinker) use and 0.40.0 rejects. drop this once
-    # nixpkgs catches up
-    nixpkgs-ollama.url = "github:NixOS/nixpkgs/c555305170f8bdcc9d420912c04cdf3d6d61d08c";
+    # ollama ahead of the main pin: 0.40.21 reads GGUF type Q2_0, which unsloth's dynamic
+    # quants (e.g. qwen3.8-flash-next on thinker) use and 0.40.0 rejects.
+    nixpkgs-ollama.url = "github:NixOS/nixpkgs/a349d4b3ce421fa2a68b233bf13609665ebf0884";
 
     verus-flake.url = "github:JakeGinesin/verus-flake";
   };
