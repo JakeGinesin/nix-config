@@ -227,6 +227,9 @@ alias startpage="vim /home/synchronous/nix-cfg/home/programs/firefox/startpage/i
 alias verus-tcb=" rg 'assume\(false\)|external_body' | rg -v '//.*(assume\(false\)|external_body)'"
 alias osu="NIXPKGS_ALLOW_UNFREE=1 nix run --impure nixpkgs#osu-lazer-bin"
 
+# hehehaha sussy cyber model :3
+alias claude-local-cyber="CLAUDE_LOCAL_MODEL=hf.co/sergiogmn/Qwen4-35B-A3B-Cyber-GGUF:Q6_K claude-local"
+
 # stack() {
   # find . -type f -exec echo -e "\n--- {} ---\n" \; -exec cat {} \;
 # }
