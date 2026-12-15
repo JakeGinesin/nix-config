@@ -9,6 +9,7 @@
     ./hardware-configuration.nix
     ../../system/system.nix
     ../meta.nix
+    ../../extras/ssh.nix
   ];
 
   config = {
