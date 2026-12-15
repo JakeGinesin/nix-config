@@ -121,6 +121,14 @@
 
   swapOn = imagesOn || llmModels != {};
 
+  picks = cfg.claudeModels;
+  pickAt = i: lib.optionalAttrs (builtins.length picks > i) (builtins.elemAt picks i);
+  pickModel = i: (pickAt i).id or "$m";
+  pickName = i: (pickAt i).name or "$m";
+  pickSettings = builtins.toJSON {
+    modelSettings = builtins.listToAttrs (map (p: lib.nameValuePair p.id {effortLevel = p.effort;}) picks);
+  };
+
   mkClaudeLocal = {
     pkgs,
     host,
@@ -131,15 +139,15 @@
   }:
     pkgs.writeShellScriptBin "claude-local" ''
       m="''${CLAUDE_LOCAL_MODEL:-${model}}"
-      case "$m" in *[Qq]wen4-*) effort=high ;; *) effort=medium ;; esac
+      case "$m" in ${lib.optionalString (picks != []) "${lib.concatMapStringsSep "|" (p: lib.escapeShellArg p.id) picks}) effort=() ;; "}*[Qq]wen4-*) effort=(--effort high) ;; *) effort=(--effort medium) ;; esac
       unset ANTHROPIC_API_KEY
       base=http://${host}:${toString ports.ollama}
       ${lib.optionalString (llms != []) ''case "$m" in ${lib.concatStringsSep "|" llms}) base=http://${host}:${toString ports.llamaSwap} ;; esac''}
       export ANTHROPIC_BASE_URL=$base
       export ANTHROPIC_AUTH_TOKEN=ollama
-      export ANTHROPIC_MODEL="$m" ANTHROPIC_DEFAULT_OPUS_MODEL="$m" \
-        ANTHROPIC_DEFAULT_SONNET_MODEL="$m" ANTHROPIC_DEFAULT_HAIKU_MODEL="$m" \
-        CLAUDE_CODE_SUBAGENT_MODEL="$m"
+      export ANTHROPIC_MODEL="$m" ANTHROPIC_DEFAULT_HAIKU_MODEL="$m"
+      export ANTHROPIC_DEFAULT_OPUS_MODEL="${pickModel 0}" ANTHROPIC_DEFAULT_OPUS_MODEL_NAME="${pickName 0}"
+      export ANTHROPIC_DEFAULT_SONNET_MODEL="${pickModel 1}" ANTHROPIC_DEFAULT_SONNET_MODEL_NAME="${pickName 1}"
       # ollama's window is OLLAMA_CONTEXT_LENGTH; compact before it silently truncates
       export CLAUDE_CODE_MAX_CONTEXT_TOKENS=${ctx} CLAUDE_CODE_AUTO_COMPACT_WINDOW=${ctx}
       export CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1 # third-party backends reject beta fields
@@ -157,7 +165,7 @@
       export API_FORCE_IDLE_TIMEOUT=0 CLAUDE_ENABLE_STREAM_WATCHDOG=0 CLAUDE_ENABLE_BYTE_WATCHDOG=0
       export CLAUDE_CODE_DISABLE_THINKING=1 CLAUDE_CODE_ALWAYS_ENABLE_EFFORT=1
       export CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1 CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_ENABLE_AWAY_SUMMARY=0
-      exec ${pkgs.claude-code}/bin/claude ${lib.optionalString skipPermissions "--dangerously-skip-permissions "}--effort "$effort" "$@"
+      exec ${pkgs.claude-code}/bin/claude ${lib.optionalString skipPermissions "--dangerously-skip-permissions "}--settings ${lib.escapeShellArg pickSettings} "''${effort[@]}" "$@"
     '';
 
   llmModule = types.submodule ({name, ...}: {
@@ -397,6 +405,28 @@ in {
         type = types.nullOr types.str;
         default = "1200%";
       };
+    };
+
+    claudeModels = mkOption {
+      type = types.listOf (types.submodule {
+        options = {
+          id = mkOption {type = types.str;};
+          name = mkOption {type = types.str;};
+          effort = mkOption {type = types.enum ["low" "medium" "high" "xhigh"];};
+        };
+      });
+      default = [
+        {
+          id = "qwen3.8-flash-next:ud-iq4_xs";
+          name = "Qwen3.8 Flash-Next";
+          effort = "medium";
+        }
+        {
+          id = "hf.co/sergiogmn/Qwen4-35B-A3B-Cyber-GGUF:Q6_K";
+          name = "Qwen4 35B Cyber";
+          effort = "high";
+        }
+      ];
     };
 
     client = {
