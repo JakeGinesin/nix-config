@@ -39,6 +39,19 @@
   };
   ollamaUrl = "http://127.0.0.1:${toString ports.ollama}";
   ctx = toString cfg.ollama.contextLength;
+  codingHost =
+    if cfg.enable
+    then "127.0.0.1"
+    else cfg.client.host;
+  codingOllama = "http://${codingHost}:${toString ports.ollama}";
+  codingCtx =
+    if cfg.enable
+    then ctx
+    else toString cfg.client.contextLength;
+  codingLlms =
+    if cfg.enable
+    then lib.attrNames cfg.llms
+    else cfg.client.llms;
 
   # vulkan (RADV) is the most stable and usually the fastest backend on gfx1151
   sdCpp = pkgs.stable-diffusion-cpp-vulkan; # ships sd-server (its meta.mainProgram is stale)
@@ -379,6 +392,10 @@ in {
         type = types.str;
         default = "32G";
         description = "memory cap for everything running in the sandbox";
+      };
+      cpuQuota = mkOption {
+        type = types.nullOr types.str;
+        default = "1200%";
       };
     };
 
@@ -784,7 +801,8 @@ in {
             };
           };
       };
-
+    })
+    (mkIf cfg.coding.enable {
       ##
       ## coding sandbox. a full NixOS container: own filesystem (only /nix/store is shared, read-only),
       ## own process tree, memory/cpu caps, and an unprivileged user with no sudo. it shares the host's
@@ -806,9 +824,10 @@ in {
             # ollama doesn't juggle several. plain `claude` still works with an anthropic account.
             # NB: anthropic doesn't support non-claude backends; this is best effort.
             claudeLocal = mkClaudeLocal {
-              inherit pkgs model ctx;
-              host = "127.0.0.1";
-              llms = lib.attrNames cfg.llms;
+              inherit pkgs model;
+              ctx = codingCtx;
+              host = codingHost;
+              llms = codingLlms;
               skipPermissions = true;
             };
 
@@ -816,8 +835,8 @@ in {
             # shows up here. pick one with /models, or start with OPENCODE_MODEL=<name> opencode.
             opencodeLocal = pkgs.writeShellScriptBin "opencode" ''
               jq=${pkgs.jq}/bin/jq
-              models=$(${pkgs.curl}/bin/curl -sf ${ollamaUrl}/api/tags |
-                $jq -c '[.models[].name | {key: ., value: {name: ., limit: {context: ${ctx}, output: 32768}}}] | from_entries') ||
+              models=$(${pkgs.curl}/bin/curl -sf ${codingOllama}/api/tags |
+                $jq -c '[.models[].name | {key: ., value: {name: ., limit: {context: ${codingCtx}, output: 32768}}}] | from_entries') ||
                 models='{}'
               m="''${OPENCODE_MODEL:-${model}}"
               case "$m" in *:*) ;; *) m="$m:latest" ;; esac
@@ -830,7 +849,7 @@ in {
                 provider: {ollama: {
                   npm: "@ai-sdk/openai-compatible",
                   name: "Ollama (${config.networking.hostName})",
-                  options: {baseURL: "${ollamaUrl}/v1", apiKey: "ollama"},
+                  options: {baseURL: "${codingOllama}/v1", apiKey: "ollama"},
                   models: $models
                 }}
               }')
@@ -932,8 +951,8 @@ in {
               DISABLE_ERROR_REPORTING = "1";
               CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY = "1";
 
-              OLLAMA_HOST = ollamaUrl;
-              OLLAMA_API_BASE = ollamaUrl; # aider (litellm)
+              OLLAMA_HOST = codingOllama;
+              OLLAMA_API_BASE = codingOllama; # aider (litellm)
               AIDER_MODEL = "ollama_chat/${model}";
               AIDER_ANALYTICS_DISABLE = "true";
               AIDER_CHECK_UPDATE = "false";
@@ -945,11 +964,14 @@ in {
       systemd.services."container@coder" = mkIf cfg.coding.enable {
         serviceConfig = {
           MemoryMax = cfg.coding.memoryMax;
-          CPUQuota = "1200%"; # 12 of 32 threads
+          CPUQuota = mkIf (cfg.coding.cpuQuota != null) cfg.coding.cpuQuota;
           TasksMax = 8192;
         };
       };
 
+      networking.firewall.interfaces.${cfg.interface}.allowedTCPPorts = [cfg.coding.sshPort];
+    })
+    (mkIf cfg.enable {
       systemd.tmpfiles.rules =
         ["d ${modelsDir} 0755 root root -"]
         # the comfyui bind mount hides the image's model tree, so recreate the usual layout
@@ -1012,8 +1034,7 @@ in {
       networking.firewall.interfaces.${cfg.interface}.allowedTCPPorts =
         [80 ports.ollama ports.searx]
         ++ lib.optional swapOn ports.llamaSwap
-        ++ lib.optional cfg.comfyui.enable ports.comfyui
-        ++ lib.optional cfg.coding.enable cfg.coding.sshPort;
+        ++ lib.optional cfg.comfyui.enable ports.comfyui;
     })
   ];
 }
