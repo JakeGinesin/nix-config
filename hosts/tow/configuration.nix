@@ -10,6 +10,7 @@
     ../../system/system.nix
     ../meta.nix
     ../../extras/ssh.nix
+    ../../extras/ai.nix
   ];
 
   config = {
@@ -24,6 +25,20 @@
     };
 
     driver-main = true;
+
+    ai.client = {
+      enable = true;
+      host = "100.74.123.109";
+      model = "qwen3.8-flash-next:ud-iq4_xs";
+      llms = ["qwen3.8-flash-next"];
+    };
+
+    ai.coding = {
+      enable = true;
+      model = "qwen3.8-flash-next:ud-iq4_xs";
+      memoryMax = "90%";
+      cpuQuota = null;
+    };
 
     boot.loader.efi.canTouchEfiVariables = true;
     boot.loader.efi.efiSysMountPoint = "/boot";
